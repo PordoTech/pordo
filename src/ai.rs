@@ -1,6 +1,12 @@
 //! Shared AI connections. Business settings reference a provider/model pair.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MODEL_LIST_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -123,8 +129,31 @@ impl Settings {
     }
 }
 
-/// No automatic probes: called only by the provider's Fetch models action.
-pub async fn fetch_models(provider: &Provider) -> Result<Vec<String>> {
+fn model_cache_path(provider: &Provider, cache: &Path) -> PathBuf {
+    let connection = serde_json::json!([
+        provider.id,
+        provider.base_url.trim().trim_end_matches('/'),
+        provider.api_key.trim(),
+    ]);
+    let scope = crate::crypto::sha256_hex(connection.to_string().as_bytes());
+    cache.join(format!("{scope}.json"))
+}
+
+pub fn cached_models(provider: &Provider, cache: &Path) -> Option<Vec<String>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(model_cache_path(provider, cache))
+        .ok()?
+        .take(MODEL_LIST_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MODEL_LIST_MAX_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Called by Fetch models. Publish successful results for this connection only.
+pub async fn fetch_models(provider: &Provider, cache: &Path) -> Result<Vec<String>> {
     endpoint(&provider.base_url)?;
     let url = format!("{}/models", provider.base_url.trim().trim_end_matches('/'));
     let http = reqwest::Client::builder()
@@ -152,7 +181,7 @@ pub async fn fetch_models(provider: &Provider) -> Result<Vec<String>> {
         let chunk = chunk
             .map_err(|_| anyhow::anyhow!("模型列表响应中断 / Model list response interrupted"))?;
         ensure!(
-            body.len() + chunk.len() <= 2 * 1024 * 1024,
+            body.len() + chunk.len() <= MODEL_LIST_MAX_BYTES,
             "模型列表过大 / Model list too large"
         );
         body.extend_from_slice(&chunk);
@@ -170,6 +199,11 @@ pub async fn fetch_models(provider: &Provider) -> Result<Vec<String>> {
         .collect();
     models.sort();
     models.dedup();
+    if let Ok(bytes) = serde_json::to_vec(&models)
+        && bytes.len() <= MODEL_LIST_MAX_BYTES
+    {
+        let _ = pordo_core::comics::cache::atomic_write(&model_cache_path(provider, cache), &bytes);
+    }
     Ok(models)
 }
 

@@ -401,8 +401,11 @@ mod tests {
                 video: bilibili::Stream {
                     urls: vec![],
                     codec: "avc1".into(),
+                    representation: Some(80),
+                    bitrate: None,
                 },
                 audio: None,
+                analysis_audio: None,
             },
         }
     }

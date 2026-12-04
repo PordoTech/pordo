@@ -14,7 +14,6 @@ pub(super) struct State {
     pending: HashMap<String, Pending>,
     models: HashMap<String, Models>,
     errors: HashMap<String, String>,
-    manual: HashMap<String, String>,
     expanded: Option<String>,
     initialized: bool,
 }
@@ -272,6 +271,7 @@ fn models_panel(ui: &mut Ui, provider: &mut Provider, state: &mut State, l: Lang
         .data_mut(|d| d.get_temp::<String>(query_id))
         .unwrap_or_default();
     let loading = state.pending.contains_key(&provider.id);
+    let cache = pordo_core::paths::root().join("ai-models");
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 48.0).max(120.0);
         design::search_field(ui, &mut query, width, l.text("搜索模型", "Search models"));
@@ -291,13 +291,14 @@ fn models_panel(ui: &mut Ui, provider: &mut Provider, state: &mut State, l: Lang
         {
             let connection = provider.clone();
             let request = connection.clone();
+            let cache = cache.clone();
             state.errors.remove(&provider.id);
             state.pending.insert(
                 provider.id.clone(),
                 Pending {
                     connection,
                     job: crate::jobs::Job::spawn(move |_| async move {
-                        crate::ai::fetch_models(&request).await
+                        crate::ai::fetch_models(&request, &cache).await
                     }),
                 },
             );
@@ -309,16 +310,29 @@ fn models_panel(ui: &mut Ui, provider: &mut Provider, state: &mut State, l: Lang
         ui.colored_label(Color32::LIGHT_RED, l.error(error));
     }
     let mut ids = provider.models.clone();
-    if let Some(models) = state.models.get(&provider.id) {
-        ids.extend(models.ids.iter().cloned());
-    }
+    let catalog = state
+        .models
+        .entry(provider.id.clone())
+        .or_insert_with(|| Models {
+            connection: provider.clone(),
+            ids: crate::ai::cached_models(provider, &cache).unwrap_or_default(),
+        });
+    ids.extend(catalog.ids.iter().cloned());
     ids.sort();
     ids.dedup();
-    let query = query.to_lowercase();
+    let query = query.trim().to_lowercase();
     let filtered: Vec<_> = ids
         .iter()
         .filter(|m| m.to_lowercase().contains(&query))
         .collect();
+    if filtered.is_empty() && !loading && !state.errors.contains_key(&provider.id) {
+        let message = if ids.is_empty() {
+            l.text("暂无可选模型", "No models available")
+        } else {
+            l.text("未找到匹配的模型", "No matching models")
+        };
+        ui.label(RichText::new(message).small().color(MUTED));
+    }
     design::scroll()
         .auto_shrink([false, true])
         .max_height((ui.available_height() - 150.0).clamp(0.0, 220.0))
@@ -378,33 +392,6 @@ fn models_panel(ui: &mut Ui, provider: &mut Provider, state: &mut State, l: Lang
                 }
             }
         });
-    ui.collapsing(l.text("手动添加", "Add manually"), |ui| {
-        ui.horizontal(|ui| {
-            let manual = state.manual.entry(provider.id.clone()).or_default();
-            let width = (ui.available_width() - 76.0).max(100.0);
-            design::input_field(ui, manual, width, l.text("模型 ID", "Model ID"));
-            let can_add = !manual.trim().is_empty();
-            if ui
-                .add_enabled_ui(can_add, |ui| {
-                    design::control(
-                        ui,
-                        l.text("添加", "Add"),
-                        None,
-                        design::Control::Primary,
-                        64.0,
-                    )
-                })
-                .inner
-                .clicked()
-            {
-                let id = manual.trim().to_owned();
-                if !provider.models.contains(&id) {
-                    provider.models.push(id);
-                }
-                manual.clear();
-            }
-        });
-    });
 }
 
 pub(super) fn model_selector(

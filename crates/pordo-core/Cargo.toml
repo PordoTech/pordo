@@ -2,7 +2,7 @@
 name = "pordo-core"
 # Keep in lockstep with the application version: comic/music source user agents
 # embed CARGO_PKG_VERSION and must stay identical across desktop and Android.
-version = "0.6.10"
+version = "0.6.11"
 edition = "2024"
 description = "Platform-neutral pordo logic: comic/music sources, library, caches, downloads, lyrics and remdia media jobs."
 license = "MIT"
@@ -26,7 +26,7 @@ prost = "0.14"
 regex = "1"
 # Same pinned SDK revision as the application; bundled registers the built-in
 # factories on every platform, including the Android framework pack.
-remdia = { git = "https://github.com/PordoTech/remdia.git", rev = "4a0a8d3745602c956554b1fbb88eb1cd71375619", features = ["bundled"] }
+remdia = { git = "https://github.com/PordoTech/remdia.git", rev = "a04d6c15d5ee8a387a3ad1c323518a18147ed53d", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "multipart", "query", "rustls", "cookies"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

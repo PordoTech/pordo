@@ -12,6 +12,9 @@ use std::{
     time::Duration,
 };
 
+const ANALYSIS_BASE64_MAX_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const ANALYSIS_AAC_MAX_BYTES: usize = (ANALYSIS_BASE64_MAX_BYTES - 64) / 4 * 3;
+
 // Intentionally no Debug implementation: never format the credential.
 pub struct Config {
     key: String,
@@ -194,7 +197,7 @@ impl Client {
             Mode::Subtitles => subtitle_prompt(language, chunk.duration(), self.config.bilingual),
             Mode::Lyrics => lyrics_prompt(chunk.duration()),
         };
-        let mut body = self.audio_body(chunk, prompt, None).await?;
+        let mut body = self.audio_body(chunk, prompt).await?;
         if let Some(effort) = &self.config.reasoning_effort {
             body["reasoning_effort"] = json!(effort);
         }
@@ -208,15 +211,17 @@ impl Client {
         }
     }
 
-    pub(crate) async fn analyze_audio(
+    pub(crate) async fn analyze_aac(
         &self,
-        chunk: &Chunk,
+        audio: &[u8],
         prompt: String,
         cancel: &AtomicBool,
     ) -> Result<String> {
-        let body = self
-            .audio_body(chunk, prompt, Some(2 * 1024 * 1024))
-            .await?;
+        ensure!(
+            audio.len() <= ANALYSIS_AAC_MAX_BYTES,
+            "AI audio input exceeds its size limit"
+        );
+        let body = self.audio_input(audio, "aac", "audio/aac", prompt);
         ensure!(!cancel.load(Ordering::Acquire), "Audio analysis cancelled");
         tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(45), self.request_once(&body)) => result?,
@@ -224,12 +229,7 @@ impl Client {
         }
     }
 
-    async fn audio_body(
-        &self,
-        chunk: &Chunk,
-        prompt: String,
-        audio_limit: Option<usize>,
-    ) -> Result<Value> {
+    async fn audio_body(&self, chunk: &Chunk, prompt: String) -> Result<Value> {
         let bytes = if self.config.audio_format == "mp3" {
             let owned = Chunk {
                 start: chunk.start,
@@ -241,25 +241,21 @@ impl Client {
         } else {
             chunk.wav()
         };
+        let mime = if self.config.audio_format == "mp3" {
+            "audio/mpeg"
+        } else {
+            "audio/wav"
+        };
+        Ok(self.audio_input(&bytes, self.config.audio_format, mime, prompt))
+    }
+
+    fn audio_input(&self, bytes: &[u8], format: &str, mime: &str, prompt: String) -> Value {
         let mut data = STANDARD.encode(bytes);
         if self.config.data_url {
-            data.insert_str(
-                0,
-                if self.config.audio_format == "mp3" {
-                    "data:audio/mpeg;base64,"
-                } else {
-                    "data:audio/wav;base64,"
-                },
-            );
+            data.insert_str(0, &format!("data:{mime};base64,"));
         }
-        ensure!(
-            audio_limit.is_none_or(|limit| data.len() <= limit),
-            "AI audio input exceeds its size limit"
-        );
-        Ok(
-            json!({"model": self.config.model, "stream": true, "modalities": ["text"],
-            "messages": [{"role":"user", "content":[{"type":"text","text":prompt}, {"type":"input_audio","input_audio":{"data":data,"format":self.config.audio_format}}]}]}),
-        )
+        json!({"model": self.config.model, "stream": true, "modalities": ["text"],
+            "messages": [{"role":"user", "content":[{"type":"text","text":prompt}, {"type":"input_audio","input_audio":{"data":data,"format":format}}]}]})
     }
     async fn request(&self, body: Value) -> Result<String> {
         for attempt in 0..3 {

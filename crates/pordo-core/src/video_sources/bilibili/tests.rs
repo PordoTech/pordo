@@ -259,6 +259,24 @@ fn playback_selects_avc_aac_and_only_actual_qualities() {
 }
 
 #[test]
+fn analysis_prefers_the_lowest_compatible_aac_track() {
+    let mut value = response();
+    value["data"]["dash"]["audio"] = json!([
+        {"id": 30216, "codecs": "mp4a.40.2", "bandwidth": 65000, "baseUrl": "https://a.bilivideo.com/low"},
+        {"id": 30280, "codecs": "mp4a.40.2", "bandwidth": 165000, "baseUrl": "https://a.bilivideo.com/high"},
+        {"id": 30232, "codecs": "mp4a.40.2", "bandwidth": 90000, "baseUrl": "https://a.bilivideo.com/mid"},
+        {"id": 30211, "codecs": "mp4a.40.2", "bandwidth": 60000, "baseUrl": "https://a.invalid.example/rejected"},
+        {"id": 30210, "codecs": "mp4a.40.5", "bandwidth": 48000, "baseUrl": "https://a.bilivideo.com/he-aac"},
+        {"id": 30209, "codecs": "mp4a.40.2", "baseUrl": "https://a.bilivideo.com/unknown"}
+    ]);
+    let parsed = parse_playback(&value, "BV1xx411c7mD", 12, DEFAULT_QUALITY).unwrap();
+    assert_eq!(parsed.audio.unwrap().representation, Some(30280));
+    let analysis = parsed.analysis_audio.unwrap();
+    assert_eq!(analysis.representation, Some(30216));
+    assert_eq!(analysis.bitrate, Some(65000));
+}
+
+#[test]
 fn default_quality_prefers_1080_then_720_and_respects_server_permissions_and_stream_order() {
     let mut value = response();
     value["data"]["dash"]["video"]

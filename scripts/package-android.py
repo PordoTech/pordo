@@ -86,7 +86,7 @@ def main():
         parser.error("Expected a stable vX.Y.Z release tag")
     if not args.sdk:
         parser.error("Set ANDROID_HOME or pass --sdk")
-    tools = args.sdk / "build-tools/35.0.0"
+    tools = args.sdk / "build-tools/36.0.0"
     expected = (ROOT / "android/release-certificate.sha256").read_text().strip()
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError("Invalid pinned signing certificate")

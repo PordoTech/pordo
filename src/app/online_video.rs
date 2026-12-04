@@ -137,16 +137,19 @@ impl App {
         ))
     }
 
-    pub(super) fn bilibili_skip_audio_source(&self) -> Option<PathBuf> {
+    pub(super) fn bilibili_skip_audio_source(&self) -> Option<bilibili::AnalysisSource> {
         let state = &self.online_video;
         let active = state.active.as_ref()?;
         if active.part != state.part && (state.resolve.is_some() || state.prepare.is_some()) {
             return None;
         }
         let source = &state.playing.as_ref()?.source;
-        Some(PathBuf::from(
-            source.audio.as_ref().unwrap_or(&source.video),
-        ))
+        source.analysis_audio.clone().or_else(|| {
+            source.audio.is_none().then(|| bilibili::AnalysisSource {
+                url: source.video.clone(),
+                bitrate: None,
+            })
+        })
     }
     pub(super) fn cancel_video_discovery(&mut self) {
         if self.workspace.page == workspace::Page::Playing
@@ -913,8 +916,8 @@ impl App {
         let label = l.text("缺少标记时用 AI 识别", "Use AI when markers are missing");
         preferences::form_row(ui, label, l, |ui| {
             design::toggle(ui, &mut detection.enabled, label).on_hover_text(l.text(
-                "仅向所选 AI 提供商发送片头、片尾各最多 5 分钟的音频",
-                "Sends up to five minutes of audio from each end to the selected AI provider",
+                "向所选 AI 提供商发送前后各最多 5 分钟的低码率 AAC 音频",
+                "Sends up to five minutes of low-bitrate AAC from each end to the selected AI provider",
             ));
         });
         if detection.enabled {

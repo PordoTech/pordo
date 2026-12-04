@@ -104,7 +104,7 @@ class Env:
             key=lambda path: [int(part) for part in re.findall(r"\d+", path.name)[:3]],
         )
         if not candidates:
-            raise ToolError(f"no build-tools under {self.sdk}; install build-tools;35.0.0")
+            raise ToolError(f"no build-tools under {self.sdk}; install build-tools;36.0.0")
         return candidates[-1]
 
     @property
@@ -200,12 +200,12 @@ def _default_ndk(sdk: Path) -> Path:
 
 
 def _default_jdk() -> Path:
-    bundled = ROOT.parent / "remdia" / ".deps" / "android-jdk" / "Contents" / "Home"
-    if (bundled / "bin" / "java").exists():
-        return bundled
     java_home = os.environ.get("JAVA_HOME")
     if java_home and (Path(java_home) / "bin" / "java").exists():
         return Path(java_home)
+    bundled = ROOT.parent / "remdia" / ".deps" / "android-jdk" / "Contents" / "Home"
+    if (bundled / "bin" / "java").exists():
+        return bundled
     raise ToolError("no JDK found; pass --jdk or set JAVA_HOME")
 
 
@@ -1238,7 +1238,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--profile", choices=("debug", "release"), default=None, help="build profile (measure defaults to release)")
-    parser.add_argument("--sdk", default=str(ROOT.parent / "remdia" / ".deps" / "android-sdk"))
+    parser.add_argument("--sdk", default=os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or str(ROOT.parent / "remdia" / ".deps" / "android-sdk"))
     parser.add_argument("--ndk", default=None)
     parser.add_argument("--jdk", default=None)
     parser.add_argument("--adb", default=None, help="adb binary; the bundled 36.0.2 avoids ADB 37 host crashes")

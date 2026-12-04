@@ -1,10 +1,12 @@
 //! OP/ED lookup and media-clock-driven skipping, scoped to the active Bilibili P.
 use super::*;
 use crate::{
+    bilibili::AnalysisSource,
     bilibili::segments::{self, Kind, Segment},
     jobs::Job,
 };
 
+mod aac;
 mod analysis;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,7 @@ pub(super) struct State {
     job: Option<Job<Vec<Segment>>>,
     pub(super) playback: segments::Playback,
     community_finished: bool,
-    ai_request: Option<(PathBuf, crate::ai::ModelRef, MissingMarkers)>,
+    ai_request: Option<(AnalysisSource, crate::ai::ModelRef, MissingMarkers)>,
     ai_job: Option<analysis::Analysis>,
     ai_playback: segments::Playback,
     ai_status: AiStatus,
@@ -93,7 +95,7 @@ impl State {
         &mut self,
         ctx: &egui::Context,
         settings: &Settings,
-        source: Option<PathBuf>,
+        source: Option<AnalysisSource>,
         duration: f64,
     ) {
         let ai = &settings.video_skip_ai;
@@ -225,19 +227,25 @@ impl App {
         if let Some(duration) =
             expected_duration.filter(|d| d.is_finite() && *d >= 2.0 * analysis::MIN_SEGMENT)
         {
-            let audio = self
-                .player
-                .as_ref()
-                .filter(|p| {
-                    self.settings.video_skip_ai.enabled
-                        && !self.loading
-                        && p.duration() > 0.0
+            let ready = self.settings.video_skip_ai.enabled
+                && !self.loading
+                && self.player.as_ref().is_some_and(|p| {
+                    p.duration() > 0.0
                         && p.duration().is_finite()
                         && (duration - p.duration()).abs() <= 2.0
-                })
-                .and_then(|_| self.bilibili_skip_audio_source());
+                });
+            let audio = ready.then(|| self.bilibili_skip_audio_source()).flatten();
+            let unavailable = ready && audio.is_none();
             self.video_skip
                 .poll_ai(ctx, &self.settings, audio, duration);
+            let missing = self.video_skip.missing_markers();
+            if unavailable
+                && self.settings.video.skip
+                && self.video_skip.community_finished
+                && (missing.intro || missing.outro)
+            {
+                self.video_skip.ai_status = AiStatus::Failed(analysis::Failure::Audio);
+            }
         }
         let Some(player) = &self.player else { return };
         if !self.bilibili_controls_available()
@@ -340,7 +348,10 @@ mod tests {
             api_key: "fixture".into(),
             ..Default::default()
         });
-        let source = Settings::queue_path().with_file_name("nonexistent-fallback-fixture.m4a");
+        let source = AnalysisSource {
+            url: "nonexistent-fallback-fixture.m4a".into(),
+            bitrate: None,
+        };
         state.poll_ai(&ctx, &settings, Some(source), 300.0);
         assert!(
             state.ai_request.is_some(),

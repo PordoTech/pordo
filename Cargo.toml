@@ -1,6 +1,6 @@
 [package]
 name = "pordo"
-version = "0.6.10"
+version = "0.6.11"
 edition = "2024"
 
 [workspace]
@@ -10,7 +10,7 @@ members = ["crates/pordo-core", "crates/pordo-android"]
 default-members = [".", "crates/pordo-core"]
 
 [dependencies]
-pordo-core = { path = "crates/pordo-core", version = "0.6.10" }
+pordo-core = { path = "crates/pordo-core", version = "0.6.11" }
 anyhow = "1"
 # Share the crypto implementation already used by rustls and librqbit.
 aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "non-fips"] }
@@ -23,7 +23,7 @@ crossbeam-channel = "0.5.17"
 eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "links", "wgpu_no_default_features"] }
 egui-phosphor = { version = "0.14", features = ["subset"] }
 # Playback and subtitle export use independent remdia component graphs.
-remdia = { git = "https://github.com/PordoTech/remdia.git", rev = "4a0a8d3745602c956554b1fbb88eb1cd71375619", features = ["bundled"] }
+remdia = { git = "https://github.com/PordoTech/remdia.git", rev = "a04d6c15d5ee8a387a3ad1c323518a18147ed53d", features = ["bundled"] }
 rfd = "0.17.2"
 rtrb = "0.3"
 base64 = "0.22"

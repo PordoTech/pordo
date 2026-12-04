@@ -17,9 +17,15 @@ use tokio_util::sync::CancellationToken;
 pub struct Source {
     pub video: String,
     pub audio: Option<String>,
+    pub analysis_audio: Option<AnalysisSource>,
     pub duration: f64,
     server: tokio::task::JoinHandle<()>,
     cancel: CancellationToken,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct AnalysisSource {
+    pub url: String,
+    pub bitrate: Option<u64>,
 }
 impl Drop for Source {
     fn drop(&mut self) {
@@ -43,6 +49,13 @@ pub async fn start(api: Arc<Bilibili>, playback: Playback) -> Result<Source> {
     let base = format!("http://{address}/{token}");
     let video = format!("{base}/video.mp4");
     let audio = playback.audio.as_ref().map(|_| format!("{base}/audio.m4a"));
+    let analysis_audio = playback
+        .analysis_audio
+        .as_ref()
+        .map(|stream| AnalysisSource {
+            url: format!("{base}/analysis.m4a"),
+            bitrate: stream.bitrate,
+        });
     let cancel = CancellationToken::new();
     let state = Arc::new(Proxy {
         api,
@@ -64,6 +77,7 @@ pub async fn start(api: Arc<Bilibili>, playback: Playback) -> Result<Source> {
     Ok(Source {
         video,
         audio,
+        analysis_audio,
         duration,
         server,
         cancel,
@@ -74,9 +88,15 @@ async fn serve(
     Path((token, kind)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if token != state.token || !matches!(kind.as_str(), "video.mp4" | "audio.m4a") {
+    if token != state.token {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let kind = match kind.as_str() {
+        "video.mp4" => StreamKind::Video,
+        "audio.m4a" => StreamKind::Audio,
+        "analysis.m4a" => StreamKind::Analysis,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
     // Do not forward arbitrary caller headers to the service, especially cookies.
     let range = match headers.get("range") {
         Some(value) => match value.to_str() {
@@ -87,7 +107,7 @@ async fn serve(
     };
     tokio::select! {
         _ = state.cancel.cancelled() => StatusCode::GONE.into_response(),
-        result = fetch(&state, kind == "audio.m4a", range.as_deref()) => match result {
+        result = fetch(&state, kind, range.as_deref()) => match result {
             Ok(response) => response,
             Err(_) => StatusCode::BAD_GATEWAY.into_response(),
         }
@@ -104,17 +124,34 @@ fn valid_range(value: &str) -> bool {
             || end.is_empty()
             || start.parse::<u64>().unwrap() <= end.parse::<u64>().unwrap())
 }
-async fn fetch(state: &Proxy, audio: bool, range: Option<&str>) -> Result<Response> {
+#[derive(Clone, Copy)]
+enum StreamKind {
+    Video,
+    Audio,
+    Analysis,
+}
+
+fn same_representation(left: Option<&Stream>, right: Option<&Stream>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            left.codec == right.codec
+                && left.representation == right.representation
+                && (left.representation.is_some() || left.bitrate == right.bitrate)
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+async fn fetch(state: &Proxy, kind: StreamKind, range: Option<&str>) -> Result<Response> {
     for attempt in 0..2 {
         let playback = state.playback.read().await.clone();
-        let stream = if audio {
-            playback
-                .audio
-                .as_ref()
-                .ok_or_else(|| anyhow!("Missing audio"))?
-        } else {
-            &playback.video
-        };
+        let stream = match kind {
+            StreamKind::Video => Some(&playback.video),
+            StreamKind::Audio => playback.audio.as_ref(),
+            StreamKind::Analysis => playback.analysis_audio.as_ref(),
+        }
+        .ok_or_else(|| anyhow!("Missing audio"))?;
         for url in &stream.urls {
             let mut request = state
                 .media
@@ -150,24 +187,34 @@ async fn fetch(state: &Proxy, audio: bool, range: Option<&str>) -> Result<Respon
             return Ok(response.body(buffered_body(
                 remote.bytes_stream(),
                 state.cancel.clone(),
-                if audio { 8 } else { 32 },
+                if matches!(kind, StreamKind::Video) {
+                    32
+                } else {
+                    8
+                },
             ))?);
         }
         if attempt == 0 {
             // Serialize renewals; a concurrent audio/video request can reuse the new URLs.
             let mut refreshed = state.refresh.lock().await;
             if refreshed.elapsed() >= std::time::Duration::from_secs(5) {
-                let next = state
+                let mut next = state
                     .api
                     .resolve(&playback.bvid, playback.cid, playback.quality)
                     .await?;
                 anyhow::ensure!(
                     next.quality == playback.quality
                         && next.video.codec == playback.video.codec
-                        && next.audio.as_ref().map(|a| &a.codec)
-                            == playback.audio.as_ref().map(|a| &a.codec),
+                        && same_representation(next.audio.as_ref(), playback.audio.as_ref()),
                     "Playback representation changed"
                 );
+                // Refresh signed CDN URLs without changing what a byte range refers to.
+                if !same_representation(
+                    next.analysis_audio.as_ref(),
+                    playback.analysis_audio.as_ref(),
+                ) {
+                    next.analysis_audio = playback.analysis_audio;
+                }
                 *state.playback.write().await = next;
                 *refreshed = Instant::now();
             }
@@ -309,7 +356,9 @@ mod tests {
             .route(
                 "/unavailable",
                 get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
-            );
+            )
+            .route("/audio-high", get(|| async { "high" }))
+            .route("/audio-low", get(|| async { "low" }));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let stream = Stream {
             urls: vec![
@@ -317,6 +366,14 @@ mod tests {
                 format!("http://{address}/media").parse().unwrap(),
             ],
             codec: "avc1".into(),
+            representation: Some(16),
+            bitrate: None,
+        };
+        let audio_track = |suffix, representation, bitrate| Stream {
+            urls: vec![format!("http://{address}/{suffix}").parse().unwrap()],
+            codec: "mp4a.40.2".into(),
+            representation: Some(representation),
+            bitrate: Some(bitrate),
         };
         let source = start(
             Arc::new(Bilibili::new(None).unwrap()),
@@ -327,12 +384,28 @@ mod tests {
                 duration: 8.0,
                 qualities: vec![],
                 video: stream,
-                audio: None,
+                audio: Some(audio_track("audio-high", 30280, 160_000)),
+                analysis_audio: Some(audio_track("audio-low", 30216, 65_000)),
             },
         )
         .await
         .unwrap();
         let client = reqwest::Client::new();
+        let analysis = source.analysis_audio.as_ref().unwrap();
+        assert_eq!(analysis.bitrate, Some(65_000));
+        for (url, expected) in [
+            (source.audio.as_ref().unwrap(), "high"),
+            (&analysis.url, "low"),
+        ] {
+            let response = client
+                .get(url)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            assert_eq!(response.text().await.unwrap(), expected);
+        }
         let response = client
             .get(&source.video)
             .header("Range", "bytes=2-3")

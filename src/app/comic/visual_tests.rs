@@ -1738,25 +1738,24 @@ fn provider_models_panel_opens_without_repeating_connection_forms() {
     }
     let output = settings_frame(&ctx, &mut app, vec![]);
     assert!(settings_text(&output, "qwen/omni-flash").is_some());
-    settings_click(&ctx, &mut app, settings_text(&output, "手动添加").unwrap());
-    let output = settings_frame(&ctx, &mut app, vec![]);
+    assert!(settings_text(&output, "手动添加").is_none());
+    assert!(settings_text(&output, "模型 ID").is_none());
     settings_click(
         &ctx,
         &mut app,
-        settings_text(&output, "模型 ID").expect("manual model input missing"),
+        settings_text(&output, "搜索模型").expect("model search missing"),
     );
-    settings_frame(
+    settings_frame(&ctx, &mut app, vec![egui::Event::Text("  OMNI  ".into())]);
+    let output = settings_frame(&ctx, &mut app, vec![]);
+    assert!(settings_text(&output, "qwen/image-edit").is_none());
+    settings_click(
         &ctx,
         &mut app,
-        vec![egui::Event::Text("manual/new-model".into())],
+        settings_text(&output, "qwen/omni-flash").expect("matching model missing"),
     );
-    let output = settings_frame(&ctx, &mut app, vec![]);
-    settings_click(&ctx, &mut app, settings_text(&output, "添加").unwrap());
-    assert!(
-        app.preferences_draft.ai.providers[0]
-            .models
-            .iter()
-            .any(|m| m == "manual/new-model")
+    assert_eq!(
+        app.preferences_draft.ai.providers[0].models,
+        ["qwen/image-edit"]
     );
     assert!(settings_text(&settings_frame(&ctx, &mut app, vec![]), "保存").is_some());
 }

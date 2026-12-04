@@ -191,6 +191,8 @@ pub struct Quality {
 pub struct Stream {
     pub urls: Vec<Url>,
     pub codec: String,
+    pub representation: Option<u64>,
+    pub bitrate: Option<u64>,
 }
 #[derive(Clone)]
 pub struct Playback {
@@ -201,6 +203,7 @@ pub struct Playback {
     pub qualities: Vec<Quality>,
     pub video: Stream,
     pub audio: Option<Stream>,
+    pub analysis_audio: Option<Stream>,
 }
 
 pub struct Bilibili {
@@ -691,6 +694,8 @@ fn stream(value: &Value) -> Result<Stream> {
     Ok(Stream {
         urls,
         codec: text(value, "codecs"),
+        representation: value["id"].as_u64(),
+        bitrate: value["bandwidth"].as_u64().filter(|n| *n > 0),
     })
 }
 fn parse_playback(value: &Value, bvid: &str, cid: u64, requested: u32) -> Result<Playback> {
@@ -752,6 +757,13 @@ fn parse_playback(value: &Value, bvid: &str, cid: u64, requested: u32) -> Result
         })
         .map(stream)
         .transpose()?;
+    let analysis_audio = dash["audio"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["codecs"] == "mp4a.40.2")
+        .filter_map(|a| stream(a).ok())
+        .min_by_key(|stream| stream.bitrate.unwrap_or(u64::MAX));
     ensure!(
         dash["audio"].as_array().is_none_or(|a| a.is_empty()) || audio.is_some(),
         "不支持此音频编码 / Unsupported audio codec"
@@ -769,6 +781,7 @@ fn parse_playback(value: &Value, bvid: &str, cid: u64, requested: u32) -> Result
         qualities,
         video: video.clone(),
         audio,
+        analysis_audio,
     })
 }
 fn wbi_key(value: &Value) -> Result<String> {

@@ -353,7 +353,8 @@ jobs:
         run: |
           python3 - <<'PY'
           import subprocess
-          subprocess.run(['sdkmanager', 'ndk;28.2.13676358', 'platforms;android-35', 'build-tools;35.0.0'], input='y\n'*100, text=True, check=True)
+          # Historical tagged sources and the pinned remdia revision still require API 35.
+          subprocess.run(['sdkmanager', 'ndk;28.2.13676358', 'platforms;android-37.0', 'build-tools;36.0.0', 'platforms;android-35', 'build-tools;35.0.0'], input='y\n'*100, text=True, check=True)
           PY
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Build pinned remdia AAR

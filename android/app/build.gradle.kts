@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -44,15 +43,17 @@ if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = tr
 
 android {
     namespace = "dev.pordo"
-    compileSdk = 35
+    compileSdk = 37
+    buildToolsVersion = "36.0.0"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         // Published identity: retain installed data, permissions and signing continuity.
         applicationId = "dev.replayer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.6.10"
+        versionCode = 14
+        versionName = "0.6.11"
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "dev.pordo.ProxyTestRunner"
     }
@@ -87,7 +88,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
 
     testOptions {
@@ -130,3 +130,5 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }

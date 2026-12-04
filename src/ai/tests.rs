@@ -50,6 +50,9 @@ fn provider_connections_and_credentials_are_not_serialized_together() {
 #[test]
 fn fetch_models_uses_the_selected_connection_and_hides_upstream_secrets() {
     use std::io::{Read, Write};
+    let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-data")
+        .join(uuid::Uuid::new_v4().to_string());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
@@ -59,6 +62,7 @@ fn fetch_models_uses_the_selected_connection_and_hides_upstream_secrets() {
                 r#"{"data":[{"id":"z/model"},{"id":"audio"},{"id":"audio"}]}"#,
             ),
             (401, "fixture-key"),
+            (200, r#"{"data":[{"id":"new-model"}]}"#),
         ] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = Vec::new();
@@ -80,16 +84,45 @@ fn fetch_models_uses_the_selected_connection_and_hides_upstream_secrets() {
     runtime.block_on(async {
         let mut provider = configured().providers.remove(0);
         provider.base_url = format!("http://{address}/v1");
-        assert_eq!(
-            fetch_models(&provider).await.unwrap(),
-            vec!["audio", "z/model"]
-        );
-        let error = fetch_models(&provider).await.unwrap_err().to_string();
+        assert!(cached_models(&provider, &cache).is_none());
+        let fetched = fetch_models(&provider, &cache).await.unwrap();
+        assert_eq!(fetched, ["audio", "z/model"]);
+        assert_eq!(cached_models(&provider, &cache).as_ref(), Some(&fetched));
+        let contents = std::fs::read_to_string(model_cache_path(&provider, &cache)).unwrap();
+        assert!(!contents.contains("fixture-key") && !contents.contains(&provider.base_url));
+
+        for other in [
+            Provider {
+                api_key: "another-key".into(),
+                ..provider.clone()
+            },
+            Provider {
+                base_url: "https://another.example/v1".into(),
+                ..provider.clone()
+            },
+            Provider {
+                id: "another-provider".into(),
+                ..provider.clone()
+            },
+        ] {
+            assert!(cached_models(&other, &cache).is_none());
+        }
+
+        let error = fetch_models(&provider, &cache)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("401"));
         assert!(!error.contains("fixture-key"));
         assert!(!error.contains(&provider.base_url));
+        assert_eq!(cached_models(&provider, &cache).as_ref(), Some(&fetched));
+
+        let refreshed = fetch_models(&provider, &cache).await.unwrap();
+        assert_eq!(refreshed, ["new-model"]);
+        assert_eq!(cached_models(&provider, &cache), Some(refreshed));
     });
     worker.join().unwrap();
+    std::fs::remove_dir_all(cache).unwrap();
 }
 
 #[test]
